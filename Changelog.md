@@ -1,3 +1,17 @@
+# 0.5.0 / 2026-12-19
+
+- add: `Koi.Stream(handler)` wraps streaming handlers (`func(http.ResponseWriter, *Request[In]) error`) with input binding, validation, logging, and cleared server write deadlines without buffering or HTML/JSON `Accept` rejection. `*ResponseError` now implements `error` so handlers can return pre-write status errors like `&koi.ResponseError{Status: 404, Message: "not found"}`
+- **BREAKING:** `validate` tag failures say what the field must be instead of `is invalid`, so a client can fix its input. `required` is unchanged, `uri` now says `must be a valid URI`, and a tag without a message, like `md5`, still says `is invalid`:
+  ```sh
+  # Kind string `json:"kind" validate:"oneof=note image"`, sent {"kind": "video"}
+  # before: 422 {"error":"kind is invalid","fields":{"kind":["is invalid"]}}
+  # after:  422 {"error":"kind must be note or image","fields":{"kind":["must be note or image"]}}
+
+  # Slug string `json:"slug" validate:"min=3"`, sent {"slug": "ab"}
+  # before: 422 {"error":"slug is invalid","fields":{"slug":["is invalid"]}}
+  # after:  422 {"error":"slug must be at least 3 characters","fields":{"slug":["must be at least 3 characters"]}}
+  ```
+
 # 0.4.0 / 2026-11-26
 
 - add: bind the standard mux's path values to the input by name, so `router.Handle("GET /boards/{id}", k.Wrap(show))` fills `Input.ID`. The path wins over a query value of the same name
