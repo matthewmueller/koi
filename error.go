@@ -12,10 +12,26 @@ import (
 type Invalid map[string][]string
 
 // ResponseError contains the safe data passed to a custom error view.
+// Returning a *ResponseError from a handler sets the HTTP status, public
+// message, and field errors on the error response.
 type ResponseError struct {
 	Status  int
 	Message string
 	Fields  Invalid
+}
+
+var _ error = (*ResponseError)(nil)
+
+// Error returns the public error message, falling back to field errors or the
+// HTTP status text.
+func (r *ResponseError) Error() string {
+	if r.Message != "" {
+		return r.Message
+	}
+	if len(r.Fields) > 0 {
+		return r.Fields.Error()
+	}
+	return r.StatusText()
 }
 
 func (r *ResponseError) StatusText() string {
@@ -48,21 +64,22 @@ func (e Invalid) Error() string {
 	}
 	messages := make([]string, 0, len(fields))
 	for _, field := range fields {
-		messages = append(messages, field+" "+joinMessages(e[field]))
+		messages = append(messages, field+" "+joinList(e[field], "and"))
 	}
 	return strings.Join(messages, ". ")
 }
 
-func joinMessages(messages []string) string {
-	switch len(messages) {
+// joinList writes a list as prose, like "a, b, and c".
+func joinList(items []string, and string) string {
+	switch len(items) {
 	case 0:
 		return ""
 	case 1:
-		return messages[0]
+		return items[0]
 	case 2:
-		return strings.Join(messages, " and ")
+		return items[0] + " " + and + " " + items[1]
 	default:
-		return strings.Join(messages[:len(messages)-1], ", ") + ", and " + messages[len(messages)-1]
+		return strings.Join(items[:len(items)-1], ", ") + ", " + and + " " + items[len(items)-1]
 	}
 }
 

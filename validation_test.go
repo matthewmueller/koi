@@ -98,10 +98,45 @@ func TestValidationNames(t *testing.T) {
 		Labels: map[string]string{"tier": "x"},
 	})
 	is.Equal(err, koi.Invalid{
-		"hosts.1":          {"is invalid"},
-		"labels.tier":      {"is invalid"},
+		"hosts.1":          {"must be a valid hostname"},
+		"labels.tier":      {"must be at least 2 characters"},
 		"placement.region": {"is required"},
 		"Slug":             {"is required"},
+	})
+}
+
+func TestValidationMessages(t *testing.T) {
+	is := is.New(t)
+	type input struct {
+		Name  string   `json:"name" validate:"required"`
+		Kind  string   `json:"kind" validate:"oneof=note image"`
+		Color string   `json:"color" validate:"oneof='light red' 'dark blue' green"`
+		Code  string   `json:"code" validate:"len=1"`
+		Slug  string   `json:"slug" validate:"min=3"`
+		Limit int      `json:"limit" validate:"max=1000"`
+		Tags  []string `json:"tags" validate:"min=1"`
+		Day   string   `json:"day" validate:"datetime=2006-01-02"`
+		Email string   `json:"email" validate:"email"`
+		Site  string   `json:"site" validate:"http_url"`
+		Hash  string   `json:"hash" validate:"md5"`
+	}
+	// Messages say what the field must be, so a client can fix it. A tag
+	// without a message is only invalid.
+	err := koi.New().Validator.Validate(&input{
+		Kind: "video", Color: "pink", Code: "ab", Slug: "ab", Limit: 5000, Day: "today", Email: "matt", Site: "example", Hash: "abc",
+	})
+	is.Equal(err, koi.Invalid{
+		"name":  {"is required"},
+		"kind":  {"must be note or image"},
+		"color": {"must be light red, dark blue, or green"},
+		"code":  {"must be 1 character"},
+		"slug":  {"must be at least 3 characters"},
+		"limit": {"must be 1,000 or less"},
+		"tags":  {"must contain at least 1 item"},
+		"day":   {"must be formatted like 2006-01-02"},
+		"email": {"must be a valid email address"},
+		"site":  {"must be a valid URL"},
+		"hash":  {"is invalid"},
 	})
 }
 

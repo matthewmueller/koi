@@ -10,11 +10,13 @@ import (
 	"io"
 	"log/slog"
 	"mime/multipart"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -1125,4 +1127,409 @@ func TestDurations(t *testing.T) {
 		return res.Body(plain{Wait: time.Second})
 	}), "application/json")
 	is.Equal(w.Code, 500)
+}
+
+type bareWriter struct {
+	header http.Header
+	code   int
+	body   bytes.Buffer
+}
+
+func (b *bareWriter) Header() http.Header {
+	if b.header == nil {
+		b.header = make(http.Header)
+	}
+	return b.header
+}
+
+func (b *bareWriter) WriteHeader(code int) {
+	b.code = code
+}
+
+func (b *bareWriter) Write(p []byte) (int, error) {
+	if b.code == 0 {
+		b.code = http.StatusOK
+	}
+	return b.body.Write(p)
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
+func TestStreamBindAndValidate(t *testing.T) {
+	is := is.New(t)
+	k := koi.New()
+	type input struct {
+		ID    string `json:"id" validate:"required"`
+		Since string `form:"since"`
+	}
+	mux := http.NewServeMux()
+	called := false
+	mux.Handle("POST /boards/{id}/events", k.Stream(func(w http.ResponseWriter, r *koi.Request[input]) error {
+		called = true
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprintf(w, "data: %s:%s\n\n", r.Input.ID, r.Input.Since)
+		return nil
+	}))
+
+	// Binds path and query values and accepts text/event-stream without 406.
+	req := httptest.NewRequest(http.MethodPost, "/boards/42/events?since=10", nil)
+	req.Header.Set("Accept", "text/event-stream")
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	is.Equal(w.Code, 200)
+	is.True(called)
+	is.Equal(w.Header().Get("Content-Type"), "text/event-stream")
+	is.Equal(w.Header().Get("Vary"), "")
+	is.Equal(w.Body.String(), "data: 42:10\n\n")
+
+	// Validation errors return 422 JSON even when Accept is text/event-stream.
+	called = false
+	type bodyInput struct {
+		Prompt string `json:"prompt" validate:"required"`
+	}
+	chat := k.Stream(func(w http.ResponseWriter, r *koi.Request[bodyInput]) error {
+		called = true
+		return nil
+	})
+	req = httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	w = httptest.NewRecorder()
+	chat.ServeHTTP(w, req)
+	is.Equal(w.Code, 422)
+	is.True(!called)
+	is.Equal(w.Header().Get("Content-Type"), "application/json")
+	is.Equal(w.Body.String(), `{"error":"prompt is required","fields":{"prompt":["is required"]}}`+"\n")
+
+	// Unknown JSON fields are rejected and MaxBodySize is enforced.
+	req = httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader(`{"prompt":"hi","extra":1}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	chat.ServeHTTP(w, req)
+	is.Equal(w.Code, 422)
+
+	k.MaxBodySize = 8
+	req = httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader(`{"prompt":"too long"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w = httptest.NewRecorder()
+	chat.ServeHTTP(w, req)
+	is.Equal(w.Code, 413)
+
+	// HTML validation error page when client prefers HTML.
+	k.MaxBodySize = 1024
+	req = httptest.NewRequest(http.MethodPost, "/chat", strings.NewReader(`{}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/html")
+	w = httptest.NewRecorder()
+	chat.ServeHTTP(w, req)
+	is.Equal(w.Code, 422)
+	is.Equal(w.Header().Get("Content-Type"), "text/html; charset=utf-8")
+
+	// Empty input leaves request body untouched for streaming uploads.
+	body := &readTracker{}
+	req = httptest.NewRequest(http.MethodPost, "/upload", body)
+	req.Header.Set("Content-Type", "application/octet-stream")
+	w = httptest.NewRecorder()
+	k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		w.WriteHeader(http.StatusCreated)
+		return nil
+	}).ServeHTTP(w, req)
+	is.Equal(w.Code, 201)
+	is.True(!body.read)
+}
+
+func TestStreamFlushAndLogging(t *testing.T) {
+	is := is.New(t)
+	k := koi.New()
+	var logs bytes.Buffer
+	k.Log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	h := k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusAccepted)
+		rc := http.NewResponseController(w)
+		is.NoErr(rc.Flush())
+		_, err := io.WriteString(w, "data: ok\n\n")
+		is.NoErr(err)
+		return rc.Flush()
+	})
+	w := serve(t, h, "text/event-stream")
+	is.Equal(w.Code, 202)
+	is.True(w.Flushed)
+	is.Equal(w.Body.String(), "data: ok\n\n")
+	var record map[string]any
+	is.NoErr(json.UnmarshalDecode(jsontext.NewDecoder(&logs), &record))
+	is.Equal(record["level"], "INFO")
+	is.Equal(record["status"], float64(202))
+	is.Equal(record["error"], nil)
+
+	// Empty handler returning nil logs 200.
+	logs.Reset()
+	w = serve(t, k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		return nil
+	}), "text/event-stream")
+	is.Equal(w.Code, 200)
+	record = nil
+	is.NoErr(json.UnmarshalDecode(jsontext.NewDecoder(&logs), &record))
+	is.Equal(record["status"], float64(200))
+}
+
+func TestStreamPreWriteErrors(t *testing.T) {
+	is := is.New(t)
+	k := koi.New()
+	var logs bytes.Buffer
+	k.Log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	// Plain error before writing sends sanitized 500 and logs real error.
+	w := serve(t, k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		return errors.New("postgres: secret")
+	}), "text/event-stream")
+	is.Equal(w.Code, 500)
+	is.Equal(w.Body.String(), "{\"error\":\"Internal Server Error\"}\n")
+	var record map[string]any
+	is.NoErr(json.UnmarshalDecode(jsontext.NewDecoder(&logs), &record))
+	is.Equal(record["level"], "ERROR")
+	is.Equal(record["status"], float64(500))
+	is.Equal(record["error"], "postgres: secret")
+
+	// koi.Invalid before writing sends 422 with field errors.
+	logs.Reset()
+	w = serve(t, k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		return koi.Invalid{"cursor": {"is expired"}}
+	}), "text/event-stream")
+	is.Equal(w.Code, 422)
+	is.Equal(w.Body.String(), `{"error":"cursor is expired","fields":{"cursor":["is expired"]}}`+"\n")
+
+	// Wrapped *ResponseError sets public status/message while logging full error.
+	logs.Reset()
+	notFound := &koi.ResponseError{Status: http.StatusNotFound, Message: "board not found"}
+	is.Equal(notFound.Error(), "board not found")
+	is.Equal((&koi.ResponseError{Status: http.StatusForbidden}).Error(), "Forbidden")
+	is.Equal((&koi.ResponseError{Fields: koi.Invalid{"id": {"is locked"}}}).Error(), "id is locked")
+	w = serve(t, k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		return fmt.Errorf("board 42: %w", notFound)
+	}), "text/event-stream")
+	is.Equal(w.Code, 404)
+	is.Equal(w.Body.String(), "{\"error\":\"board not found\"}\n")
+	record = nil
+	is.NoErr(json.UnmarshalDecode(jsontext.NewDecoder(&logs), &record))
+	is.Equal(record["level"], "DEBUG")
+	is.Equal(record["status"], float64(404))
+	is.Equal(record["error"], "board 42: board not found")
+
+	// *ResponseError with fields and HTML Accept renders HTML error page.
+	w = serve(t, k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		return &koi.ResponseError{Status: http.StatusConflict, Message: "stream already open"}
+	}), "text/html")
+	is.Equal(w.Code, 409)
+	is.Equal(w.Header().Get("Content-Type"), "text/html; charset=utf-8")
+	is.True(strings.Contains(w.Body.String(), "stream already open"))
+
+	// *ResponseError also works with Wrap, and Response.Status overrides it.
+	w = serve(t, k.Wrap(func(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
+		return res.Error(notFound)
+	}), "application/json")
+	is.Equal(w.Code, 404)
+	is.Equal(w.Body.String(), "{\"error\":\"board not found\"}\n")
+	w = serve(t, k.Wrap(func(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
+		return res.Status(http.StatusGone).Error(notFound)
+	}), "application/json")
+	is.Equal(w.Code, 410)
+	is.Equal(w.Body.String(), "{\"error\":\"board not found\"}\n")
+
+	// Bare ResponseWriter without Flusher returns ErrNotSupported and stays uncommitted.
+	bw := &bareWriter{}
+	req := httptest.NewRequest(http.MethodGet, "/events", nil)
+	k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		err := http.NewResponseController(w).Flush()
+		is.True(errors.Is(err, http.ErrNotSupported))
+		return errors.New("failed before write")
+	}).ServeHTTP(bw, req)
+	is.Equal(bw.code, 500)
+	is.Equal(bw.body.String(), "{\"error\":\"Internal Server Error\"}\n")
+}
+
+func TestStreamMidStreamErrors(t *testing.T) {
+	is := is.New(t)
+	k := koi.New()
+	var logs bytes.Buffer
+	k.Log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	// Error after Write does not corrupt body and logs at ERROR.
+	w := serve(t, k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, err := io.WriteString(w, "data: first\n\n")
+		is.NoErr(err)
+		return errors.New("broker disconnected")
+	}), "text/event-stream")
+	is.Equal(w.Code, 200)
+	is.Equal(w.Body.String(), "data: first\n\n")
+	var record map[string]any
+	is.NoErr(json.UnmarshalDecode(jsontext.NewDecoder(&logs), &record))
+	is.Equal(record["level"], "ERROR")
+	is.Equal(record["status"], float64(200))
+	is.Equal(record["error"], "broker disconnected")
+
+	// Error after Flush (before any Write) treats headers as committed.
+	logs.Reset()
+	w = serve(t, k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		w.Header().Set("Content-Type", "text/event-stream")
+		is.NoErr(http.NewResponseController(w).Flush())
+		return errors.New("upstream closed")
+	}), "text/event-stream")
+	is.Equal(w.Code, 200)
+	is.Equal(w.Body.String(), "")
+	record = nil
+	is.NoErr(json.UnmarshalDecode(jsontext.NewDecoder(&logs), &record))
+	is.Equal(record["level"], "ERROR")
+	is.Equal(record["status"], float64(200))
+	is.Equal(record["error"], "upstream closed")
+
+	// Client disconnect mid-stream logs cleanly at INFO with no error.
+	logs.Reset()
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodGet, "/events", nil).WithContext(ctx)
+	req.Header.Set("Accept", "text/event-stream")
+	w = httptest.NewRecorder()
+	k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		w.Header().Set("Content-Type", "text/event-stream")
+		is.NoErr(http.NewResponseController(w).Flush())
+		cancel()
+		return r.Context().Err()
+	}).ServeHTTP(w, req)
+	is.Equal(w.Code, 200)
+	record = nil
+	is.NoErr(json.UnmarshalDecode(jsontext.NewDecoder(&logs), &record))
+	is.Equal(record["level"], "INFO")
+	is.Equal(record["status"], float64(200))
+	is.Equal(record["error"], nil)
+}
+
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr {
+	return &net.TCPAddr{}
+}
+
+func startPipeServer(t testing.TB, h http.Handler, writeTimeout time.Duration) *http.Client {
+	t.Helper()
+	ln := &pipeListener{
+		conns:  make(chan net.Conn, 1),
+		closed: make(chan struct{}),
+	}
+	srv := &http.Server{Handler: h, WriteTimeout: writeTimeout}
+	go srv.Serve(ln)
+	t.Cleanup(func() { srv.Close() })
+	return &http.Client{
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				client, server := net.Pipe()
+				select {
+				case ln.conns <- server:
+					return client, nil
+				case <-ln.closed:
+					client.Close()
+					server.Close()
+					return nil, net.ErrClosed
+				}
+			},
+		},
+	}
+}
+
+func TestStreamWriteTimeoutCleared(t *testing.T) {
+	is := is.New(t)
+	k := koi.New()
+	client := startPipeServer(t, k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		w.Header().Set("Content-Type", "text/event-stream")
+		rc := http.NewResponseController(w)
+		time.Sleep(60 * time.Millisecond)
+		if _, err := io.WriteString(w, "data: 1\n\n"); err != nil {
+			return err
+		}
+		if err := rc.Flush(); err != nil {
+			return err
+		}
+		time.Sleep(60 * time.Millisecond)
+		_, err := io.WriteString(w, "data: 2\n\n")
+		return err
+	}), 25*time.Millisecond)
+
+	resp, err := client.Get("http://koi.test/events")
+	is.NoErr(err)
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	is.NoErr(err)
+	is.Equal(resp.StatusCode, 200)
+	is.Equal(string(body), "data: 1\n\ndata: 2\n\n")
+}
+
+func TestStreamHijack(t *testing.T) {
+	is := is.New(t)
+	k := koi.New()
+	var logs syncBuffer
+	k.Log = slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	done := make(chan struct{})
+	inner := k.Stream(func(w http.ResponseWriter, r *koi.Request[koi.Empty]) error {
+		conn, rw, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return err
+		}
+		defer conn.Close()
+		_, err = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Length: 8\r\n\r\nhijacked")
+		is.NoErr(err)
+		is.NoErr(rw.Flush())
+		return errors.New("ws closed")
+	})
+	client := startPipeServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer close(done)
+		inner.ServeHTTP(w, r)
+	}), 0)
+
+	resp, err := client.Get("http://koi.test/ws")
+	is.NoErr(err)
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	is.NoErr(err)
+	is.Equal(string(body), "hijacked")
+
+	<-done
+	var record map[string]any
+	is.NoErr(json.UnmarshalDecode(jsontext.NewDecoder(strings.NewReader(logs.String())), &record))
+	is.Equal(record["level"], "ERROR")
+	is.Equal(record["status"], float64(101))
+	is.Equal(record["error"], "ws closed")
 }

@@ -11,4 +11,3 @@ Koi is a Go library (no binary, no services, no env vars). Needs Go 1.27+ (gener
 - No generated code. `error.gohtml` is embedded via `go:embed`.
 - Add user-facing changes to the top of `Changelog.md`.
 
-Never run `make release`: it commits, tags, pushes to `main` and creates a GitHub release. Don't push tags or to `main`.

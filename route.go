@@ -121,7 +121,7 @@ func (r *Route[Out]) load(req *http.Request) (out Response[any]) {
 	return Response[any]{body: res.body, outcome: res.outcome}
 }
 
-func logLevel(status int) slog.Level {
+func logLevel(status int, err error) slog.Level {
 	switch {
 	case status >= 500:
 		return slog.LevelError
@@ -129,12 +129,14 @@ func logLevel(status int) slog.Level {
 		return slog.LevelWarn
 	case status >= 400:
 		return slog.LevelDebug
+	case err != nil:
+		return slog.LevelError
 	default:
 		return slog.LevelInfo
 	}
 }
 
-func (r *Route[Out]) log(req *http.Request, status int, dur time.Duration, err error) {
+func (k *Koi) log(req *http.Request, status int, dur time.Duration, err error) {
 	attrs := []slog.Attr{
 		slog.String("method", req.Method),
 		slog.String("path", req.URL.Path),
@@ -144,7 +146,7 @@ func (r *Route[Out]) log(req *http.Request, status int, dur time.Duration, err e
 	if err != nil {
 		attrs = append(attrs, slog.String("error", err.Error()))
 	}
-	r.k.Log.LogAttrs(req.Context(), logLevel(status), "request", attrs...)
+	k.Log.LogAttrs(req.Context(), logLevel(status, err), "request", attrs...)
 }
 
 // ServeHTTP binds and validates input, invokes the controller, and writes the
@@ -153,7 +155,7 @@ func (r *Route[Out]) log(req *http.Request, status int, dur time.Duration, err e
 func (r *Route[Out]) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	started := time.Now()
 	status, err := r.serve(w, req)
-	r.log(req, status, time.Since(started), err)
+	r.k.log(req, status, time.Since(started), err)
 }
 
 func (r *Route[Out]) serve(w http.ResponseWriter, req *http.Request) (status int, err error) {
@@ -163,7 +165,7 @@ func (r *Route[Out]) serve(w http.ResponseWriter, req *http.Request) (status int
 	// Reject unsupported representations before binding input or running the controller.
 	asHTML, ok := negotiate(req.Header.Get("Accept"))
 	if !ok {
-		r.writeError(w, req, false, &ResponseError{
+		r.k.writeError(w, req, false, r.errorView, &ResponseError{
 			Status:  http.StatusNotAcceptable,
 			Message: http.StatusText(http.StatusNotAcceptable),
 		})
@@ -237,7 +239,7 @@ func (r *Route[Out]) serve(w http.ResponseWriter, req *http.Request) (status int
 	if invalid := r.k.Validator.Validate(&res.body); invalid != nil {
 		status = http.StatusInternalServerError
 		err = fmt.Errorf("koi: invalid response body: %v", invalid)
-		r.writeError(w, req, asHTML, r.k.errorResponse(status, err, ""))
+		r.k.writeError(w, req, asHTML, r.errorView, r.k.errorResponse(status, err, ""))
 		return status, err
 	}
 
@@ -254,7 +256,7 @@ func (r *Route[Out]) serve(w http.ResponseWriter, req *http.Request) (status int
 	}
 	switch {
 	case !asHTML:
-		err = r.encodeJson(&buf, res.body)
+		err = r.k.encodeJson(&buf, res.body)
 	case view == "":
 		err = errors.New("HTML response has no view; configure Route.View, Response.Render, or Route.Redirect")
 	default:
@@ -262,7 +264,7 @@ func (r *Route[Out]) serve(w http.ResponseWriter, req *http.Request) (status int
 	}
 	if err != nil {
 		status = http.StatusInternalServerError
-		r.writeError(w, req, asHTML, r.k.errorResponse(status, err, ""))
+		r.k.writeError(w, req, asHTML, r.errorView, r.k.errorResponse(status, err, ""))
 		return status, err
 	}
 
@@ -280,10 +282,10 @@ func (r *Route[Out]) serve(w http.ResponseWriter, req *http.Request) (status int
 func (r *Route[Out]) exit(w http.ResponseWriter, req *http.Request, asHTML bool, res outcome) int {
 	if res.err != nil {
 		mergeHeader(w.Header(), res.header)
-		// Errors use their explicit status, or 500 by default. Field errors
-		// become a 422, so return the status that was written.
-		page := r.k.errorResponse(cmp.Or(res.status, http.StatusInternalServerError), res.err, res.message)
-		r.writeError(w, req, asHTML, page)
+		// Errors use their explicit status, ResponseError.Status, or 500 by
+		// default. Field errors become a 422, so return the status that was written.
+		page := r.k.errorResponse(res.status, res.err, res.message)
+		r.k.writeError(w, req, asHTML, r.errorView, page)
 		return page.Status
 	}
 	// Redirects come after errors. One without a body also applies to JSON.
@@ -356,6 +358,30 @@ type jsonError struct {
 
 // errorResponse resolves the public message and validation fields once.
 func (k *Koi) errorResponse(status int, err error, message string) *ResponseError {
+	// A ResponseError carries a public status, message, and fields.
+	// Explicit status and message arguments take precedence over it.
+	if resErr, ok := errors.AsType[*ResponseError](err); ok && resErr != nil {
+		status = cmp.Or(status, resErr.Status, http.StatusInternalServerError)
+		fields := resErr.Fields
+		if message == "" {
+			switch {
+			case resErr.Message != "":
+				message = resErr.Message
+			case len(fields) > 0:
+				message = fields.Error()
+			case k.Debug:
+				message = err.Error()
+			default:
+				message = http.StatusText(status)
+			}
+		}
+		return &ResponseError{
+			Status:  status,
+			Message: message,
+			Fields:  fields,
+		}
+	}
+	status = cmp.Or(status, http.StatusInternalServerError)
 	fields, invalid := invalidFields(err)
 	// Explicit messages take precedence. Validation text is public; other error
 	// details are exposed only in debug mode.
@@ -382,15 +408,15 @@ var errorPage string
 
 var errorTemplate = template.Must(template.New("error.gohtml").Parse(errorPage))
 
-func (r *Route[Out]) writeError(w http.ResponseWriter, req *http.Request, asHTML bool, resErr *ResponseError) {
+func (k *Koi) writeError(w http.ResponseWriter, req *http.Request, asHTML bool, errorView string, resErr *ResponseError) {
 	// An error replaces any previously planned body, so its length no longer applies.
 	w.Header().Del("Content-Length")
 	var body bytes.Buffer
 	if asHTML {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		// Buffer custom views so a failed render can fall back without leaking output.
-		if r.errorView != "" {
-			if err := r.k.Renderer.Render(req.Context(), &body, View{Name: r.errorView, Props: resErr}); err == nil {
+		if errorView != "" {
+			if err := k.Renderer.Render(req.Context(), &body, View{Name: errorView, Props: resErr}); err == nil {
 				writeBody(w, req, resErr.Status, body.Bytes())
 				return
 			}
@@ -404,7 +430,7 @@ func (r *Route[Out]) writeError(w http.ResponseWriter, req *http.Request, asHTML
 	} else {
 		w.Header().Set("Content-Type", "application/json")
 		// This fixed string/map payload and bytes.Buffer cannot cause encoding errors.
-		r.encodeJson(&body, jsonError{
+		k.encodeJson(&body, jsonError{
 			resErr.Message,
 			resErr.Fields,
 		})
@@ -421,9 +447,9 @@ func writeBody(w http.ResponseWriter, r *http.Request, status int, body []byte) 
 	return err
 }
 
-func (r *Route[Out]) encodeJson(w io.Writer, v any) error {
+func (k *Koi) encodeJson(w io.Writer, v any) error {
 	var opts []json.Options
-	if r.k.Debug {
+	if k.Debug {
 		opts = append(opts, jsontext.WithIndent("\t"))
 	}
 	return json.MarshalEncode(jsontext.NewEncoder(w, opts...), v)

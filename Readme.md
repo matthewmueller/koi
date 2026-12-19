@@ -12,6 +12,7 @@ Koi handles binding, validation, and HTML/JSON responses.
 - Validation with client-facing field errors
 - HTML/JSON negotiation using the request's `Accept` header
 - Layouts that load their own data alongside the page
+- Streaming routes with typed request binding and direct `http.ResponseWriter` access
 - Pluggable rendering and validation
 - Works with `net/http` routers and middleware
 
@@ -147,6 +148,48 @@ With the default renderer, the parent's template places the page with `slot`:
 - **Only the parent's handler and view are used.** Its `Status`, `Redirect` and
   `ErrorView` are ignored.
 
+## Streaming
+
+Use `k.Stream(handler)` when a route writes its own response directly — such as
+Server-Sent Events (SSE), Newline-Delimited JSON (NDJSON), file downloads,
+streaming HTML, or WebSockets. Koi still binds and validates the request input,
+clears any server `WriteTimeout`, and logs the request.
+
+```go
+func events(w http.ResponseWriter, r *koi.Request[BoardInput]) error {
+	sub, err := broker.Subscribe(r.Context(), r.Input.ID)
+	if err != nil {
+		return &koi.ResponseError{Status: http.StatusNotFound, Message: "board not found"}
+	}
+	defer sub.Close()
+
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	rc := http.NewResponseController(w)
+	rc.Flush()
+
+	for ev, err := range sub.Events() {
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "data: %s\n\n", ev)
+		rc.Flush()
+	}
+	return nil
+}
+
+router.Handle("GET /boards/{id}/events", k.Stream(events))
+```
+
+- **Pre-write errors** returned before writing, flushing, or hijacking `w` are
+  sent as normal Koi JSON or HTML error responses (`422` for `koi.Invalid`,
+  `ResponseError.Status` for `*koi.ResponseError`, or `500` otherwise).
+- **Mid-stream errors** returned after committing headers are logged without
+  altering the response. Client disconnects (`context.Canceled`) log at `Info`
+  without an error.
+- **No `Accept` rejection**: `k.Stream` does not return `406` for non-HTML/JSON
+  `Accept` headers and does not add `Vary: Accept`.
+
 ## Validation and errors
 
 Use `validate` tags, implement `Validate() koi.Invalid` on your input, or both.
@@ -162,7 +205,8 @@ func (in *CreateBoard) Validate() koi.Invalid {
 }
 ```
 
-Validation failures return 422 with field errors. Unsupported content types
+Validation failures return 422 with field errors that say what the field must
+be, like `kind must be note or image`. Unsupported content types
 return 415, and bodies over `k.MaxBodySize` return 413. HTML currently shows an error
 page; flash-and-redirect validation is not yet supported.
 
@@ -220,6 +264,7 @@ Pull requests, bug reports, and feature requests are welcome!
 
 ```go
 type Handler[In, Out any] func(*Request[In]) Response[Out]
+type StreamHandler[In any] func(http.ResponseWriter, *Request[In]) error
 ```
 
 `Request[In]` embeds `*http.Request` and provides decoded input through `Input`.
@@ -231,7 +276,9 @@ routes.
 ### Routes
 
 `koi.New()` creates a configured `*Koi`. `k.Wrap(handler)` returns a
-`*Route[Out]` implementing `http.Handler`.
+`*Route[Out]` implementing `http.Handler`. `k.Stream(handler)` returns an
+`http.Handler` that binds and validates input and passes `http.ResponseWriter`
+directly to the handler.
 
 | Method | Behavior |
 | --- | --- |
@@ -291,6 +338,8 @@ type ResponseError struct {
 
 Replace `k.Validator` or `k.Renderer` to implement these interfaces. Custom error
 templates receive `*ResponseError`; ordinary templates receive the response body.
+`*ResponseError` implements `error` and can be returned (directly or wrapped) from
+handlers to specify a public status, message, and field errors.
 
 `Render` receives the page's parents, outermost first, followed by the page.
 `View` is an alias of an unnamed struct, so a renderer can declare the same type
