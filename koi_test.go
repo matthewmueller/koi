@@ -86,6 +86,18 @@ func TestWrapStatuses(t *testing.T) {
 	is.Equal(w.Code, 204)
 }
 
+func TestWrapPanic(t *testing.T) {
+	is := is.New(t)
+	route := koi.New().Wrap(func(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
+		panic(http.ErrAbortHandler)
+	})
+	// net/http must see the original panic to abort the request without logging a stack trace.
+	defer func() {
+		is.True(recover() == http.ErrAbortHandler)
+	}()
+	serve(t, route, "application/json")
+}
+
 func TestStatusOverrides(t *testing.T) {
 	is := is.New(t)
 	k := koi.New()
