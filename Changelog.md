@@ -1,3 +1,7 @@
+# 0.5.1 / 2026-12-30
+
+- fix: avoid panicking on unexpected validator errors and prefix missing HTML view errors with `koi:`
+
 # 0.5.0 / 2026-12-19
 
 - add: `Koi.Stream(handler)` wraps streaming handlers (`func(http.ResponseWriter, *Request[In]) error`) with input binding, validation, logging, and cleared server write deadlines without buffering or HTML/JSON `Accept` rejection. `*ResponseError` now implements `error` so handlers can return pre-write status errors like `&koi.ResponseError{Status: 404, Message: "not found"}`
