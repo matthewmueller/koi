@@ -101,16 +101,17 @@ func Unmarshal(r *http.Request, v any, opts ...json.Options) error {
 	if err := unmarshalValues(v, query); err != nil {
 		return fmt.Errorf("decode query: %w", err)
 	}
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		fields, err := unmarshalBody(r, v, opts...)
-		if err != nil {
-			return err
-		}
-		for _, field := range slices.Sorted(maps.Keys(query)) {
-			for name := range fields {
-				if sameField(field, name) {
-					return fmt.Errorf("%w %q", ErrDuplicateField, field)
-				}
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return nil
+	}
+	fields, err := unmarshalBody(r, v, opts...)
+	if err != nil {
+		return err
+	}
+	for _, field := range slices.Sorted(maps.Keys(query)) {
+		for name := range fields {
+			if sameField(field, name) {
+				return fmt.Errorf("%w %q", ErrDuplicateField, field)
 			}
 		}
 	}
@@ -150,14 +151,14 @@ func unmarshalBody(r *http.Request, v any, opts ...json.Options) (url.Values, er
 	}
 	switch mediaType {
 	case "application/json":
-		return unmarshalJSON(r.Body, v, opts...)
+		return unmarshalJson(r.Body, v, opts...)
 	case "application/x-www-form-urlencoded":
 		return unmarshalForm(r, v)
 	case "multipart/form-data":
 		return unmarshalMultipart(r, v)
 	}
 	if strings.HasSuffix(mediaType, "+json") {
-		return unmarshalJSON(r.Body, v, opts...)
+		return unmarshalJson(r.Body, v, opts...)
 	}
 	return nil, fmt.Errorf("%w %q", ErrUnsupportedMediaType, mediaType)
 }
@@ -364,7 +365,7 @@ func fieldName(field reflect.StructField) string {
 	return field.Name
 }
 
-func unmarshalJSON(body io.Reader, v any, opts ...json.Options) (url.Values, error) {
+func unmarshalJson(body io.Reader, v any, opts ...json.Options) (url.Values, error) {
 	payload, err := io.ReadAll(body)
 	if err != nil {
 		return nil, err

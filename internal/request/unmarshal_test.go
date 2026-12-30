@@ -51,7 +51,7 @@ func TestFormParseError(t *testing.T) {
 	is.True(err != nil)
 }
 
-func TestJSONMultipleValues(t *testing.T) {
+func TestJsonMultipleValues(t *testing.T) {
 	is := is.New(t)
 	type Input struct{ Name string }
 	input := Input{}
@@ -63,7 +63,7 @@ func TestJSONMultipleValues(t *testing.T) {
 	is.Equal(err.Error(), "jsontext: invalid character '{' after top-level value after offset 15")
 }
 
-func TestJSONTrailingData(t *testing.T) {
+func TestJsonTrailingData(t *testing.T) {
 	is := is.New(t)
 	type Input struct{ Name string }
 	input := Input{}
@@ -75,7 +75,7 @@ func TestJSONTrailingData(t *testing.T) {
 	is.True(err != nil)
 }
 
-func TestDuplicateJSONQueryField(t *testing.T) {
+func TestDuplicateJsonQueryField(t *testing.T) {
 	is := is.New(t)
 	type Input struct{ Name string }
 	input := Input{}
@@ -139,7 +139,7 @@ func TestDuplicateNestedFormQueryField(t *testing.T) {
 	is.True(errors.Is(err, request.ErrDuplicateField))
 }
 
-func TestJSONSuffixMediaType(t *testing.T) {
+func TestJsonSuffixMediaType(t *testing.T) {
 	is := is.New(t)
 	type Input struct{ Name string }
 	input := Input{}
@@ -152,7 +152,7 @@ func TestJSONSuffixMediaType(t *testing.T) {
 	is.Equal(input.Name, "matt")
 }
 
-func TestJSONEmpty(t *testing.T) {
+func TestJsonEmpty(t *testing.T) {
 	is := is.New(t)
 	type S struct{}
 	s := S{}
@@ -172,7 +172,7 @@ func TestFormEmpty(t *testing.T) {
 	is.NoErr(err)
 }
 
-func TestStringJSONEmpties(t *testing.T) {
+func TestStringJsonEmpties(t *testing.T) {
 	is := is.New(t)
 	type S struct {
 		A string
@@ -202,7 +202,7 @@ func TestStringFormEmpties(t *testing.T) {
 	is.Equal("", s.B)
 }
 
-func TestStringJSONEmptyQuery(t *testing.T) {
+func TestStringJsonEmptyQuery(t *testing.T) {
 	is := is.New(t)
 	type S struct {
 		A string
@@ -232,7 +232,7 @@ func TestStringFormEmptyQuery(t *testing.T) {
 	is.Equal("b", s.B)
 }
 
-func TestStringJSONQuery(t *testing.T) {
+func TestStringJsonQuery(t *testing.T) {
 	is := is.New(t)
 	type S struct {
 		A string
@@ -266,45 +266,7 @@ func TestStringFormQuery(t *testing.T) {
 	is.Equal("", s.C)
 }
 
-// func TestStringJSONQueryExtra(t *testing.T) {
-// is := is.New(t)
-// 	type S struct {
-// 		A string
-// 		B string
-// 		C string
-// 		D string
-// 	}
-// 	s := S{}
-// 	r := httptest.NewRequest("GET", "/?a=a&b=b", bytes.NewBufferString(`{"c":"c"}`))
-// 	r.Header.Add("Content-Type", "application/json")
-// 	err := request.Unmarshal(r, &s)
-// 	is.NoErr(err)
-// 	is.Equal( "a", s.A)
-// 	is.Equal( "b", s.B)
-// 	is.Equal( "", s.C)
-// 	is.Equal( "", s.D)
-// }
-
-// func TestStringFormQueryExtra(t *testing.T) {
-// is := is.New(t)
-// 	type S struct {
-// 		A string
-// 		B string
-// 		C string
-// 		D string
-// 	}
-// 	s := S{}
-// 	r := httptest.NewRequest("GET", "/?a=a&b=b", bytes.NewBufferString(`c=c`))
-// 	r.Header.Add("Content-Type", "application/x-www-form-urlencoded")
-// 	err := request.Unmarshal(r, &s)
-// 	is.NoErr(err)
-// 	is.Equal( "a", s.A)
-// 	is.Equal( "b", s.B)
-// 	is.Equal( "c", s.C)
-// 	is.Equal( "", s.D)
-// }
-
-func TestStringJSONQueryOverride(t *testing.T) {
+func TestStringJsonQueryOverride(t *testing.T) {
 	is := is.New(t)
 	type S struct {
 		A string
@@ -334,7 +296,7 @@ func TestStringFormQueryOverride(t *testing.T) {
 	is.Equal("b", s.B)
 }
 
-func TestNumberJSONEmpties(t *testing.T) {
+func TestNumberJsonEmpties(t *testing.T) {
 	is := is.New(t)
 	type S struct {
 		A int
@@ -364,7 +326,7 @@ func TestNumberFormEmpties(t *testing.T) {
 	is.Equal(0.0, s.B)
 }
 
-func TestNumberJSONEmptyQuery(t *testing.T) {
+func TestNumberJsonEmptyQuery(t *testing.T) {
 	is := is.New(t)
 	type S struct {
 		A int
@@ -394,7 +356,7 @@ func TestNumberFormEmptyQuery(t *testing.T) {
 	is.Equal(2.2, s.B)
 }
 
-func TestNumberJSONQuery(t *testing.T) {
+func TestNumberJsonQuery(t *testing.T) {
 	is := is.New(t)
 	type S struct {
 		A int
@@ -413,64 +375,7 @@ func TestNumberJSONQuery(t *testing.T) {
 	is.Equal(4.4, s.D)
 }
 
-// func TestNumberFormQuery(t *testing.T) {
-// is := is.New(t)
-// 	type S struct {
-// 		A int
-// 		B float64
-// 		C int
-// 		D float64
-// 	}
-// 	s := S{}
-// 	r := httptest.NewRequest("GET", "/?a=1&b=2.2", bytes.NewBufferString(`c=3&d=4.4`))
-// 	r.Header.Add("Content-Type", "application/x-www-form-urlencoded")
-// 	err := request.Unmarshal(r, &s)
-// 	is.NoErr(err)
-// 	is.Equal( 1, s.A)
-// 	is.Equal( 2.2, s.B)
-// 	is.Equal( 3, s.C)
-// 	is.Equal( 4.4, s.D)
-// }
-
-// func TestNumberJSONQueryExtra(t *testing.T) {
-// is := is.New(t)
-// 	type S struct {
-// 		A int
-// 		B float64
-// 		C int
-// 		D float64
-// 	}
-// 	s := S{}
-// 	r := httptest.NewRequest("GET", "/?a=1&b=2.2", bytes.NewBufferString(`{"c":3}`))
-// 	r.Header.Add("Content-Type", "application/json")
-// 	err := request.Unmarshal(r, &s)
-// 	is.NoErr(err)
-// 	is.Equal( 1, s.A)
-// 	is.Equal( 2.2, s.B)
-// 	is.Equal( 0, s.C)
-// 	is.Equal( 0.0, s.D)
-// }
-
-// func TestNumberFormQueryExtra(t *testing.T) {
-// is := is.New(t)
-// 	type S struct {
-// 		A int
-// 		B float64
-// 		C int
-// 		D float64
-// 	}
-// 	s := S{}
-// 	r := httptest.NewRequest("GET", "/?a=1&b=2.2", bytes.NewBufferString(`c=3`))
-// 	r.Header.Add("Content-Type", "application/x-www-form-urlencoded")
-// 	err := request.Unmarshal(r, &s)
-// 	is.NoErr(err)
-// 	is.Equal( 1, s.A)
-// 	is.Equal( 2.2, s.B)
-// 	is.Equal( 3, s.C)
-// 	is.Equal( 0.0, s.D)
-// }
-
-func TestNumberJSONQueryOverride(t *testing.T) {
+func TestNumberJsonQueryOverride(t *testing.T) {
 	is := is.New(t)
 	type S struct {
 		A int
@@ -500,7 +405,7 @@ func TestNumberFormQueryOverride(t *testing.T) {
 	is.Equal(2.2, s.B)
 }
 
-func TestJSONKey(t *testing.T) {
+func TestJsonKey(t *testing.T) {
 	is := is.New(t)
 	type S struct {
 		PostID int `json:"post_id"`
@@ -524,7 +429,7 @@ func TestFormKey(t *testing.T) {
 	is.Equal(1, s.PostID)
 }
 
-func TestJSONGet(t *testing.T) {
+func TestJsonGet(t *testing.T) {
 	is := is.New(t)
 	type S struct {
 		PostID int    `json:"post_id"`
@@ -925,7 +830,7 @@ func TestUnmarshalQueryIgnored(t *testing.T) {
 	is.Equal(input.Name, "")
 }
 
-func TestUnmarshalFormTagOverridesJSON(t *testing.T) {
+func TestUnmarshalFormTagOverridesJson(t *testing.T) {
 	is := is.New(t)
 	var input struct {
 		Page int `form:"page" json:"-"`

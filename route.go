@@ -8,7 +8,6 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"html/template"
 	"io"
 	"log/slog"
@@ -165,7 +164,7 @@ func (r *Route[Out]) serve(w http.ResponseWriter, req *http.Request) (status int
 	// Reject unsupported representations before binding input or running the controller.
 	asHTML, ok := negotiate(req.Header.Get("Accept"))
 	if !ok {
-		r.k.writeError(w, req, false, r.errorView, &ResponseError{
+		r.k.writeError(w, req, false, &ResponseError{
 			Status:  http.StatusNotAcceptable,
 			Message: http.StatusText(http.StatusNotAcceptable),
 		})
@@ -235,11 +234,11 @@ func (r *Route[Out]) serve(w http.ResponseWriter, req *http.Request) (status int
 	}
 
 	// An invalid response body is a server bug, so it becomes a 500 rather than
-	// a 422. Format with %v so the fields aren't treated as client input errors.
+	// a 422. Build a plain error so the fields aren't treated as client input errors.
 	if invalid := r.k.Validator.Validate(&res.body); invalid != nil {
 		status = http.StatusInternalServerError
-		err = fmt.Errorf("koi: invalid response body: %v", invalid)
-		r.k.writeError(w, req, asHTML, r.errorView, r.k.errorResponse(status, err, ""))
+		err = errors.New("koi: invalid response body: " + invalid.Error())
+		r.writeError(w, req, asHTML, r.k.errorResponse(status, err, ""))
 		return status, err
 	}
 
@@ -258,13 +257,13 @@ func (r *Route[Out]) serve(w http.ResponseWriter, req *http.Request) (status int
 	case !asHTML:
 		err = r.k.encodeJson(&buf, res.body)
 	case view == "":
-		err = errors.New("HTML response has no view; configure Route.View, Response.Render, or Route.Redirect")
+		err = errors.New("koi: HTML response has no view; configure Route.View, Response.Render, or Route.Redirect")
 	default:
 		err = r.k.Renderer.Render(req.Context(), &buf, append(views, View{Name: view, Props: res.body})...)
 	}
 	if err != nil {
 		status = http.StatusInternalServerError
-		r.k.writeError(w, req, asHTML, r.errorView, r.k.errorResponse(status, err, ""))
+		r.writeError(w, req, asHTML, r.k.errorResponse(status, err, ""))
 		return status, err
 	}
 
@@ -285,7 +284,7 @@ func (r *Route[Out]) exit(w http.ResponseWriter, req *http.Request, asHTML bool,
 		// Errors use their explicit status, ResponseError.Status, or 500 by
 		// default. Field errors become a 422, so return the status that was written.
 		page := r.k.errorResponse(res.status, res.err, res.message)
-		r.k.writeError(w, req, asHTML, r.errorView, page)
+		r.writeError(w, req, asHTML, page)
 		return page.Status
 	}
 	// Redirects come after errors. One without a body also applies to JSON.
@@ -408,21 +407,26 @@ var errorPage string
 
 var errorTemplate = template.Must(template.New("error.gohtml").Parse(errorPage))
 
-func (k *Koi) writeError(w http.ResponseWriter, req *http.Request, asHTML bool, errorView string, resErr *ResponseError) {
+func (r *Route[Out]) writeError(w http.ResponseWriter, req *http.Request, asHTML bool, resErr *ResponseError) {
+	// Buffer custom views so a failed render can fall back without leaking output.
+	if asHTML && r.errorView != "" {
+		var body bytes.Buffer
+		if err := r.k.Renderer.Render(req.Context(), &body, View{Name: r.errorView, Props: resErr}); nil == err {
+			w.Header().Del("Content-Length")
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			writeBody(w, req, resErr.Status, body.Bytes())
+			return
+		}
+	}
+	r.k.writeError(w, req, asHTML, resErr)
+}
+
+func (k *Koi) writeError(w http.ResponseWriter, req *http.Request, asHTML bool, resErr *ResponseError) {
 	// An error replaces any previously planned body, so its length no longer applies.
 	w.Header().Del("Content-Length")
 	var body bytes.Buffer
 	if asHTML {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		// Buffer custom views so a failed render can fall back without leaking output.
-		if errorView != "" {
-			if err := k.Renderer.Render(req.Context(), &body, View{Name: errorView, Props: resErr}); err == nil {
-				writeBody(w, req, resErr.Status, body.Bytes())
-				return
-			}
-			// Discard partial output before writing the built-in error page.
-			body.Reset()
-		}
 		if err := errorTemplate.Execute(&body, resErr); err != nil {
 			body.Reset()
 			body.WriteString("Koi error page failed to render")

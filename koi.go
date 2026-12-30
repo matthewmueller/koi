@@ -101,7 +101,7 @@ func (k *Koi) serveStream[In any](w http.ResponseWriter, r *http.Request, handle
 
 	if status, message, err := k.bind(w, r, &req.Input); err != nil {
 		page := k.errorResponse(status, err, message)
-		k.writeError(w, r, asHTML, "", page)
+		k.writeError(w, r, asHTML, page)
 		return page.Status, err
 	}
 
@@ -113,7 +113,7 @@ func (k *Koi) serveStream[In any](w http.ResponseWriter, r *http.Request, handle
 	if err := handler(sw, req); err != nil {
 		if !sw.written {
 			page := k.errorResponse(0, err, "")
-			k.writeError(w, r, asHTML, "", page)
+			k.writeError(w, r, asHTML, page)
 			return page.Status, err
 		}
 		// A client closing the connection mid-stream is a normal end to a stream.

@@ -26,7 +26,7 @@ import (
 )
 
 type board struct {
-	ID string `json:"id"`
+	Id string `json:"id"`
 }
 
 type readTracker struct {
@@ -39,7 +39,7 @@ func (r *readTracker) Read([]byte) (int, error) {
 }
 
 func boardHandler(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
-	return res.Body(board{ID: "42"})
+	return res.Body(board{Id: "42"})
 }
 
 func TestEmptyDoesNotReadBody(t *testing.T) {
@@ -97,7 +97,7 @@ func TestStatusOverrides(t *testing.T) {
 	is.Equal(w.Code, 303)
 	is.Equal(w.Header().Get("Location"), "/boards/42")
 	route = k.Wrap(func(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
-		return res.Status(203).Header("X-Board", "42").Body(board{ID: "42"})
+		return res.Status(203).Header("X-Board", "42").Body(board{Id: "42"})
 	}).Status(202)
 	w = serve(t, route, "application/json")
 	is.Equal(w.Code, 203)
@@ -107,8 +107,8 @@ func TestStatusOverrides(t *testing.T) {
 func TestRepresentations(t *testing.T) {
 	is := is.New(t)
 	k := koi.New()
-	view := writeView(t, `<h1>{{.ID}}</h1>`)
-	custom := writeView(t, `<p>{{.ID}}</p>`)
+	view := writeView(t, `<h1>{{.Id}}</h1>`)
+	custom := writeView(t, `<p>{{.Id}}</p>`)
 	route := k.Wrap(boardHandler).View(view)
 	w := serve(t, route, "text/html")
 	is.Equal(w.Body.String(), "<h1>42</h1>")
@@ -117,7 +117,7 @@ func TestRepresentations(t *testing.T) {
 	is.Equal(w.Body.String(), "{\"id\":\"42\"}\n")
 	is.Equal(w.Header().Get("Vary"), "Accept")
 	route = k.Wrap(func(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
-		return res.Render(custom, board{ID: "42"})
+		return res.Render(custom, board{Id: "42"})
 	}).View(view)
 	w = serve(t, route, "text/html")
 	is.Equal(w.Body.String(), "<p>42</p>")
@@ -136,7 +136,7 @@ func TestRedirects(t *testing.T) {
 	w = serve(t, route, "text/html")
 	is.Equal(w.Header().Get("Location"), "/login")
 	route = k.Wrap(func(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
-		return res.Redirect("chosen").Body(board{ID: "42"})
+		return res.Redirect("chosen").Body(board{Id: "42"})
 	}).Redirect("default")
 	w = serve(t, route, "text/html")
 	is.Equal(w.Header().Get("Location"), "/boards/chosen")
@@ -151,7 +151,7 @@ func TestRedirects(t *testing.T) {
 	w = serve(t, responseRoute, "application/json")
 	is.Equal(w.Header().Get("Location"), "/boards/10")
 	sameRoute := k.Wrap(func(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
-		return res.Body(board{ID: "42"}).Redirect(".")
+		return res.Body(board{Id: "42"}).Redirect(".")
 	})
 	sameReq := httptest.NewRequest("PATCH", "/agents/random-agent", nil)
 	sameReq.Header.Set("Accept", "text/html")
@@ -274,7 +274,7 @@ func TestErrorView(t *testing.T) {
 		Name string `json:"name" validate:"required"`
 	}
 	validationRoute := k.Wrap(func(req *koi.Request[input]) (res koi.Response[board]) {
-		return res.Body(board{ID: "42"})
+		return res.Body(board{Id: "42"})
 	}).ErrorView(validationView)
 	req := httptest.NewRequest(http.MethodPost, "/boards", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -338,7 +338,7 @@ func TestRenderFailureBuffered(t *testing.T) {
 	is.Equal(w.Body.String(), "{\"error\":\"Internal Server Error\"}\n")
 }
 
-func TestMissingHTMLView(t *testing.T) {
+func TestMissingHtmlView(t *testing.T) {
 	is := is.New(t)
 	k := koi.New()
 	k.Debug = true
@@ -352,7 +352,7 @@ func TestMissingHTMLView(t *testing.T) {
 	is.True(strings.Contains(w.Body.String(), "parent has no view"))
 }
 
-func TestMissingHTMLViewJSON(t *testing.T) {
+func TestMissingHtmlViewJson(t *testing.T) {
 	is := is.New(t)
 	route := koi.New().Wrap(boardHandler)
 	w := serve(t, route, "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
@@ -382,7 +382,7 @@ func TestNegotiation(t *testing.T) {
 	is.True(req.Accepts("html"))
 }
 
-func TestValidationJSON(t *testing.T) {
+func TestValidationJson(t *testing.T) {
 	is := is.New(t)
 	k := koi.New()
 	var logs bytes.Buffer
@@ -393,7 +393,7 @@ func TestValidationJSON(t *testing.T) {
 	called := false
 	route := k.Wrap(func(req *koi.Request[input]) (res koi.Response[board]) {
 		called = true
-		return res.Body(board{ID: "42"})
+		return res.Body(board{Id: "42"})
 	})
 	req := httptest.NewRequest("POST", "/boards", strings.NewReader(`{}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -431,7 +431,7 @@ func TestAcceptsMediaTypes(t *testing.T) {
 func TestVaryPreserved(t *testing.T) {
 	is := is.New(t)
 	route := koi.New().Wrap(func(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
-		return res.Header("Vary", "Origin").Body(board{ID: "42"})
+		return res.Header("Vary", "Origin").Body(board{Id: "42"})
 	})
 	w := serve(t, route, "application/json")
 	is.Equal(w.Header().Values("Vary"), []string{"Accept", "Origin"})
@@ -451,7 +451,7 @@ func TestPointerInputValidation(t *testing.T) {
 	k := koi.New()
 	route := k.Wrap(func(req *koi.Request[*pointerInput]) (res koi.Response[board]) {
 		called = true
-		return res.Body(board{ID: "42"})
+		return res.Body(board{Id: "42"})
 	})
 	req := httptest.NewRequest("POST", "/boards", strings.NewReader(`{"name":"test"}`))
 	req.Header.Set("Content-Type", "application/json")
@@ -492,7 +492,7 @@ func TestResponseCopies(t *testing.T) {
 	base := koi.Response[board]{}.Header("X-Value", "base")
 	changed := base.Header("X-Value", "changed")
 	route := k.Wrap(func(req *koi.Request[koi.Empty]) koi.Response[board] {
-		return base.Body(board{ID: "42"})
+		return base.Body(board{Id: "42"})
 	})
 	w := serve(t, route, "")
 	is.Equal(w.Header().Get("X-Value"), "base")
@@ -564,11 +564,11 @@ func TestUnsupportedMediaTypeStatus(t *testing.T) {
 }
 
 type validatedBoard struct {
-	ID string `json:"id" validate:"required"`
+	Id string `json:"id" validate:"required"`
 }
 
 func (b *validatedBoard) Validate() koi.Invalid {
-	if b.ID == "secret" {
+	if b.Id == "secret" {
 		return koi.Invalid{"id": {"is reserved"}}
 	}
 	return nil
@@ -581,7 +581,7 @@ func TestResponseValidation(t *testing.T) {
 	k.Log = slog.New(slog.NewJSONHandler(&logs, nil))
 	id := ""
 	route := k.Wrap(func(req *koi.Request[koi.Empty]) (res koi.Response[validatedBoard]) {
-		return res.Body(validatedBoard{ID: id})
+		return res.Body(validatedBoard{Id: id})
 	}).View("missing.html")
 	// Invalid bodies are server errors, and their fields stay private.
 	w := serve(t, route, "application/json")
@@ -687,7 +687,7 @@ func TestParentTemplate(t *testing.T) {
 	root := k.Wrap(emptyHandler).View(writeView(t, `<html>{{slot}}</html>`))
 	shell := k.Wrap(navHandler).View(writeView(t, `<nav>{{.Tab}}</nav><main>{{slot}}</main>`)).Parent(root)
 	section := k.Wrap(emptyHandler).View(writeView(t, `<section>{{slot}}</section>`)).Parent(shell)
-	page := k.Wrap(boardHandler).View(writeView(t, `<h1>{{.ID}}</h1>`)).Parent(section)
+	page := k.Wrap(boardHandler).View(writeView(t, `<h1>{{.Id}}</h1>`)).Parent(section)
 	w := getHtml(t, page, "/boards?tab=usage")
 	is.Equal(w.Code, 200)
 	is.Equal(w.Body.String(), "<html><nav>usage</nav><main><section><h1>42</h1></section></main></html>")
@@ -712,13 +712,13 @@ func TestParentStack(t *testing.T) {
 		return res.Render("compact", nav{Tab: "billing"})
 	}).View("shell")
 	edit := k.Wrap(func(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
-		return res.Render("edit", board{ID: "42"})
+		return res.Render("edit", board{Id: "42"})
 	}).View("page").Parent(compact)
 	w = getHtml(t, edit, "/boards")
 	is.Equal(w.Body.String(), "compact:{billing}\nedit:{42}\n")
 }
 
-func TestParentJSON(t *testing.T) {
+func TestParentJson(t *testing.T) {
 	is := is.New(t)
 	k := koi.New()
 	called := false
@@ -768,7 +768,7 @@ func TestParentConcurrent(t *testing.T) {
 		close(pageStarted)
 		select {
 		case <-shellStarted:
-			return res.Body(board{ID: "42"})
+			return res.Body(board{Id: "42"})
 		case <-time.After(5 * time.Second):
 			return res.Errorf("shell never started")
 		}
@@ -787,7 +787,7 @@ func TestParentBody(t *testing.T) {
 		return res.Body(nav{Tab: req.Input.Name})
 	}).View("shell")
 	page := k.Wrap(func(req *koi.Request[nameInput]) (res koi.Response[board]) {
-		return res.Body(board{ID: req.Input.Name})
+		return res.Body(board{Id: req.Input.Name})
 	}).View("page").Parent(shell)
 	req := httptest.NewRequest(http.MethodPost, "/boards", strings.NewReader(`{"name":"matt"}`))
 	req.Header.Set("Accept", "text/html")
@@ -874,7 +874,7 @@ func TestParentHeaders(t *testing.T) {
 		return res.Header("Vary", "Cookie").Header("Cache-Control", "private").Header("X-Frame", "shell")
 	}).View("shell").Parent(layout)
 	noStore := func(req *koi.Request[koi.Empty]) (res koi.Response[board]) {
-		return res.Header("Cache-Control", "no-store").Body(board{ID: "42"})
+		return res.Header("Cache-Control", "no-store").Body(board{Id: "42"})
 	}
 	w := getHtml(t, k.Wrap(noStore).View("page").Parent(shell), "/boards")
 	is.Equal(w.Code, 200)
@@ -896,7 +896,7 @@ func TestParentHeaders(t *testing.T) {
 }
 
 type sandboxInput struct {
-	ID         string `json:"id"`
+	Id         string `json:"id"`
 	Limit      int    `json:"limit"`
 	Networking struct {
 		Type         string   `json:"type"`
@@ -1038,10 +1038,10 @@ func TestPathValues(t *testing.T) {
 	k := koi.New()
 	k.Renderer = &stackRenderer{}
 	show := func(req *koi.Request[sandboxInput]) (res koi.Response[board]) {
-		return res.Body(board{ID: req.Input.ID})
+		return res.Body(board{Id: req.Input.Id})
 	}
 	shell := k.Wrap(func(req *koi.Request[sandboxInput]) (res koi.Response[nav]) {
-		return res.Body(nav{Tab: req.Input.ID})
+		return res.Body(nav{Tab: req.Input.Id})
 	}).View("shell")
 	mux := http.NewServeMux()
 	mux.Handle("/sandboxes/{id}", k.Wrap(show).View("page").Parent(shell))
@@ -1174,7 +1174,7 @@ func TestStreamBindAndValidate(t *testing.T) {
 	is := is.New(t)
 	k := koi.New()
 	type input struct {
-		ID    string `json:"id" validate:"required"`
+		Id    string `json:"id" validate:"required"`
 		Since string `form:"since"`
 	}
 	mux := http.NewServeMux()
@@ -1182,7 +1182,7 @@ func TestStreamBindAndValidate(t *testing.T) {
 	mux.Handle("POST /boards/{id}/events", k.Stream(func(w http.ResponseWriter, r *koi.Request[input]) error {
 		called = true
 		w.Header().Set("Content-Type", "text/event-stream")
-		fmt.Fprintf(w, "data: %s:%s\n\n", r.Input.ID, r.Input.Since)
+		fmt.Fprintf(w, "data: %s:%s\n\n", r.Input.Id, r.Input.Since)
 		return nil
 	}))
 

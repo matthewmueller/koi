@@ -1,6 +1,7 @@
 package koi
 
 import (
+	"errors"
 	"reflect"
 	"regexp"
 	"strings"
@@ -60,11 +61,15 @@ func (v *inputValidator) validateTags(value reflect.Value) Invalid {
 	}
 	// Struct unwraps only one pointer, so pass the resolved struct.
 	err := v.validator.Struct(value.Interface())
-	if err == nil {
+	if nil == err {
+		return nil
+	}
+	errs, ok := errors.AsType[validator.ValidationErrors](err)
+	if !ok {
 		return nil
 	}
 	var result Invalid
-	for _, field := range err.(validator.ValidationErrors) {
+	for _, field := range errs {
 		name := field.Namespace()
 		if value.Type().Name() != "" {
 			_, name, _ = strings.Cut(name, ".")
